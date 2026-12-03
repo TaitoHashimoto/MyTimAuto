@@ -772,21 +772,37 @@ async def get_teams_message() -> str | None:
                             if (matchesSelf) {{
                                 isMine = true;
                             }} else {{
-                                // 救済判定: 日付直前500文字以内にユーザー特有の文言があれば自分の投稿
-                                // (Teamsの連続投稿で自分のヘッダが省略され、別人のヘッダが
-                                //  「最後のヘッダ」として検出される誤判定を回避)
-                                const before500 = body.substring(Math.max(0, d.idx - 500), d.idx);
+                                // 救済判定（厳格化版）:
+                                // 条件:
+                                //   a) 日付直前150文字以内にユーザー特有の「残業申請します」等の文言
+                                //   b) MY_NAMEが150文字以内に先行
+                                //   c) 抽出本文中に「休暇マイナス」（ユーザー固有の集計表記）が含まれる
+                                // 全て満たす時のみ救済（他人投稿を自分と誤判定する事故を防ぐ）
+                                const before150 = body.substring(Math.max(0, d.idx - 150), d.idx);
                                 const myPhrases = [
                                     "残業申請します",
                                     "残業申請いたします",
                                     "残業申請をいたします",
                                 ];
-                                const hasMyPhrase = myPhrases.some(ph => before500.includes(ph));
-                                // MY_NAMEの近接（distance < 500）も救済条件に含める
-                                const myNameNear = precedingSender >= 0 && distance < 500;
+                                const hasMyPhrase = myPhrases.some(ph => before150.includes(ph));
+                                const myNameNear = precedingSender >= 0 && distance < 150;
                                 if (hasMyPhrase && myNameNear) {{
-                                    isMine = true;
-                                    rescuedByPhrase = true;
+                                    // 本文範囲の暫定取得で ユニーク表記「休暇マイナス」を確認
+                                    const restAfterPeek = body.substring(d.end);
+                                    const ndPeek = restAfterPeek.match(nextDateRe);
+                                    let peekEnd = 1000;
+                                    if (ndPeek && ndPeek.index < 1000) {{
+                                        peekEnd = (d.end - d.idx) + ndPeek.index;
+                                    }}
+                                    const textPeek = body.substring(d.idx, d.idx + peekEnd);
+                                    const hasUniqueTag = textPeek.includes("休暇マイナス");
+                                    if (hasUniqueTag) {{
+                                        isMine = true;
+                                        rescuedByPhrase = true;
+                                    }} else {{
+                                        otherSenderName = headerName;
+                                        excludeReason = `他人のセンダー混在+ユニーク表記無し: ${{otherSenderName}}`;
+                                    }}
                                 }} else {{
                                     otherSenderName = headerName;
                                     excludeReason = `他人のセンダー混在: ${{otherSenderName}}`;
